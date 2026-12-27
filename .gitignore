@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+tosu/
+*.zip
+*.pdb
+*.user
+settings.json
+.vs/
+.vscode/
