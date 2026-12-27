@@ -4,6 +4,15 @@ namespace OsuBeatHitsound.Models;
 
 public sealed class AppSettings
 {
+    public const string ClientLazer = "osu!lazer";
+    public const string ClientStable = "osu!stable";
+
+    public static readonly string[] AvailableClients =
+    [
+        ClientLazer,
+        ClientStable
+    ];
+
     public const string KitActiveSkin = "Active osu! Skin";
     public const string KitAdofaiCrisp = "ADOFAI Crisp";
     public const string KitClassicSoft = "Classic Soft";
@@ -19,7 +28,9 @@ public sealed class AppSettings
         KitCustomWav
     ];
 
+    public string ClientTarget { get; set; } = ClientLazer;
     public string OsuFilesFolderOverride { get; set; } = "";
+    public string OsuStableSongsFolderOverride { get; set; } = "";
 
     /// <summary>
     /// Positive values play hitsounds earlier (read-ahead latency compensation).
@@ -87,13 +98,17 @@ public sealed class AppSettings
     {
         ReadAheadMs = Math.Clamp(ReadAheadMs, -150.0, 150.0);
         MasterVolume = Math.Clamp(MasterVolume, 0.0f, 1.0f);
+        if (string.IsNullOrWhiteSpace(ClientTarget) || !AvailableClients.Contains(ClientTarget))
+            ClientTarget = ClientLazer;
         if (string.IsNullOrWhiteSpace(SoundKit) || !AvailableKits.Contains(SoundKit))
             SoundKit = KitActiveSkin;
     }
 
     public AppSettings Clone() => new()
     {
+        ClientTarget = ClientTarget,
         OsuFilesFolderOverride = OsuFilesFolderOverride,
+        OsuStableSongsFolderOverride = OsuStableSongsFolderOverride,
         ReadAheadMs = ReadAheadMs,
         MasterVolume = MasterVolume,
         Enabled = Enabled,

@@ -14,7 +14,7 @@ namespace OsuBeatHitsound.Sync;
 /// zero tosu.exe). Supports an optional offsets.json file beside the executable using tosu's
 /// schema so future osu!lazer updates can be updated without recompiling.
 /// </summary>
-public sealed class LazerMemoryReader : IDisposable
+public sealed class LazerMemoryReader : IOsuSyncSource
 {
     private const uint ProcessVmRead = 0x0010;
     private const uint ProcessQueryInformation = 0x0400;
@@ -91,6 +91,8 @@ public sealed class LazerMemoryReader : IDisposable
     public string StatusNote => Volatile.Read(ref _statusNote);
     public string ActiveScreenName => Volatile.Read(ref _activeScreenName);
     public string ResolvedFilesRoot => Volatile.Read(ref _filesRoot);
+    public string ResolvedStorageRoot => ResolvedFilesRoot;
+    public void UpdateStorageOverride(string? overrideDir) => UpdateFilesRootOverride(overrideDir);
 
     public string RemoteMapSummary
     {

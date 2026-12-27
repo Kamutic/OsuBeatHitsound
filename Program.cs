@@ -32,6 +32,14 @@ internal static class Program
             return ok ? 0 : 1;
         }
 
+        if (args.Length > 0 && args[0].Equals("--probe-stable", StringComparison.OrdinalIgnoreCase))
+        {
+            AttachConsole(AttachParentProcess);
+            string report = StableMemoryReader.ProbeLiveOnce(out bool ok);
+            Console.Write(report);
+            return ok ? 0 : 1;
+        }
+
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
         return 0;
@@ -217,6 +225,34 @@ internal static class Program
             finally
             {
                 if (Directory.Exists(tmpLazerDir)) Directory.Delete(tmpLazerDir, recursive: true);
+            }
+
+            // 7. StableMemoryReader masked AOB scan, mod rate decoding & folder skin loading
+            byte[] haystack = [0x90, 0x5E, 0x5F, 0x5D, 0xC3, 0xA1, 0x11, 0x22, 0x33, 0x44, 0x89, 0x46, 0x04, 0x90];
+            byte[] pat = [0x5E, 0x5F, 0x5D, 0xC3, 0xA1, 0, 0, 0, 0, 0x89, 0, 0x04];
+            bool[] mask = [true, true, true, true, true, false, false, false, false, true, false, true];
+            bool aobOk = StableMemoryReader.FindMaskedPattern(haystack, pat, mask) == 1;
+
+            bool rateOk = Math.Abs(StableMemoryReader.RateFromStableMods(0) - 1.0) < 0.001 &&
+                          Math.Abs(StableMemoryReader.RateFromStableMods(0x40) - 1.5) < 0.001 &&
+                          Math.Abs(StableMemoryReader.RateFromStableMods(0x200) - 1.5) < 0.001 &&
+                          Math.Abs(StableMemoryReader.RateFromStableMods(0x100) - 0.75) < 0.001;
+
+            string tmpSkinDir = Path.Combine(Path.GetTempPath(), $"osu_stable_skin_{Guid.NewGuid():N}");
+            try
+            {
+                Directory.CreateDirectory(tmpSkinDir);
+                WriteTestWav16Stereo(Path.Combine(tmpSkinDir, "normal-hitnormal.wav"), 48000, 480);
+                File.WriteAllBytes(Path.Combine(tmpSkinDir, "normal-slidertick.ogg"), []); // 0-byte muted tick
+                var skinInfo = StableMemoryReader.BuildSkinInfoFromFolder("TestSkin", tmpSkinDir);
+                var skinBank = SoundBank.CreateFromActiveSkin(48000, skinInfo);
+                bool skinOk = skinBank.NormalSet.HitNormal.Length >= 900 && skinBank.NormalSet.SliderTick.Length == 0;
+                Check("StableMemoryReader AOB, mods & skin folder", aobOk && rateOk && skinOk,
+                    $"aob={aobOk}, rate={rateOk}, skin={skinOk} ({skinBank.LoadedSummary})");
+            }
+            finally
+            {
+                if (Directory.Exists(tmpSkinDir)) Directory.Delete(tmpSkinDir, recursive: true);
             }
         }
         catch (Exception ex)

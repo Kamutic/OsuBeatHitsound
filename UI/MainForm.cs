@@ -19,13 +19,15 @@ public sealed class MainForm : Form
 
     private readonly AppSettings _settings;
     private AppSettings _audioSettings;
-    private readonly LazerMemoryReader _lazer;
+    private IOsuSyncSource _sync;
     private readonly BeatAudioEngine _audio;
     private readonly System.Windows.Forms.Timer _uiTimer;
 
     // Header controls
     private readonly Label _statusPill;
     private readonly Label _wasapiLabel;
+    private readonly Button _lazerToggleBtn;
+    private readonly Button _stableToggleBtn;
     private readonly Button _enableButton;
     private readonly Panel _beatLed;
 
@@ -63,6 +65,7 @@ public sealed class MainForm : Form
     private readonly CheckBox _lnReleaseCheck;
 
     // Footer status
+    private readonly Button _setFilesBtn;
     private readonly Label _footerHintLabel;
     private bool _updatingUi;
     private double _lastSeenTriggerHostMs;
@@ -73,14 +76,14 @@ public sealed class MainForm : Form
         _settings = AppSettings.Load();
         _audioSettings = _settings.Clone();
 
-        _lazer = new LazerMemoryReader(_settings.OsuFilesFolderOverride);
+        _sync = CreateSyncSource(_settings);
         _audio = new BeatAudioEngine(
-            () => _lazer.CurrentSnapshot,
-            () => _lazer.CurrentMap,
+            () => Volatile.Read(ref _sync).CurrentSnapshot,
+            () => Volatile.Read(ref _sync).CurrentMap,
             () => Volatile.Read(ref _audioSettings));
 
-        _lazer.SkinChanged += skin => _audio.RequestActiveSkinReload(skin);
-        if (_lazer.CurrentSkin is { } initialSkin)
+        _sync.SkinChanged += OnActiveSkinChanged;
+        if (_sync.CurrentSkin is { } initialSkin)
             _audio.RequestActiveSkinReload(initialSkin);
 
         Text = "OsuBeatHitsound";
@@ -127,6 +130,19 @@ public sealed class MainForm : Form
         };
         _beatLed.Paint += BeatLed_Paint;
         Controls.Add(_beatLed);
+
+        _lazerToggleBtn = CreateButton("lazer", 56, 30, ControlBg);
+        _lazerToggleBtn.Font = new Font("Segoe UI", 8.25f, FontStyle.Bold);
+        _lazerToggleBtn.Location = new Point(ClientSize.Width - pad - 92 - 8 - 58 - 56, y + 1);
+        _lazerToggleBtn.Click += (_, _) => SwitchClientTarget(AppSettings.ClientLazer);
+        Controls.Add(_lazerToggleBtn);
+
+        _stableToggleBtn = CreateButton("stable", 58, 30, ControlBg);
+        _stableToggleBtn.Font = new Font("Segoe UI", 8.25f, FontStyle.Bold);
+        _stableToggleBtn.Location = new Point(ClientSize.Width - pad - 92 - 8 - 58, y + 1);
+        _stableToggleBtn.Click += (_, _) => SwitchClientTarget(AppSettings.ClientStable);
+        Controls.Add(_stableToggleBtn);
+        RefreshClientToggleButtons();
 
         _enableButton = CreateButton(_settings.Enabled ? "ACTIVE" : "MUTED", 92, 30, _settings.Enabled ? AccentColor : ControlBg);
         _enableButton.Font = new Font("Segoe UI", 8.75f, FontStyle.Bold);
@@ -391,7 +407,7 @@ public sealed class MainForm : Form
         {
             if (_updatingUi) return;
             _settings.SoundKit = _kitCombo.SelectedItem?.ToString() ?? AppSettings.KitActiveSkin;
-            _audio.RequestSoundKitReload(_settings.SoundKit, _settings.CustomWavFolder, _lazer.CurrentSkin);
+            _audio.RequestSoundKitReload(_settings.SoundKit, _settings.CustomWavFolder, Volatile.Read(ref _sync).CurrentSkin);
             UpdateWavFolderUi();
             PushSettingsAndSave();
         };
@@ -454,10 +470,10 @@ public sealed class MainForm : Form
         y += modeCard.Height + 12;
 
         // ===== FOOTER =====
-        var setFilesBtn = CreateButton("Set osu! files folder...", 156, 30, ControlBg);
-        setFilesBtn.Location = new Point(pad, y);
-        setFilesBtn.Click += SetFilesFolderBtn_Click;
-        Controls.Add(setFilesBtn);
+        _setFilesBtn = CreateButton(GetStorageButtonLabel(), 156, 30, ControlBg);
+        _setFilesBtn.Location = new Point(pad, y);
+        _setFilesBtn.Click += SetFilesFolderBtn_Click;
+        Controls.Add(_setFilesBtn);
 
         _footerHintLabel = new Label
         {
@@ -475,7 +491,9 @@ public sealed class MainForm : Form
         {
             _uiTimer?.Stop();
             _audio.Dispose();
-            _lazer.Dispose();
+            var sync = Volatile.Read(ref _sync);
+            sync.SkinChanged -= OnActiveSkinChanged;
+            sync.Dispose();
             _settings.Save();
         };
 
@@ -556,11 +574,60 @@ public sealed class MainForm : Form
         }
     }
 
+    private static IOsuSyncSource CreateSyncSource(AppSettings settings) =>
+        settings.ClientTarget == AppSettings.ClientStable
+            ? new StableMemoryReader(settings.OsuStableSongsFolderOverride)
+            : new LazerMemoryReader(settings.OsuFilesFolderOverride);
+
+    private void OnActiveSkinChanged(ActiveSkinInfo skin) =>
+        _audio.RequestActiveSkinReload(skin);
+
+    private void SwitchClientTarget(string target)
+    {
+        if (_settings.ClientTarget == target)
+            return;
+
+        _settings.ClientTarget = target;
+        PushSettingsAndSave();
+
+        var oldSync = Volatile.Read(ref _sync);
+        oldSync.SkinChanged -= OnActiveSkinChanged;
+
+        var newSync = CreateSyncSource(_settings);
+        newSync.SkinChanged += OnActiveSkinChanged;
+        Volatile.Write(ref _sync, newSync);
+
+        oldSync.Dispose();
+
+        _setFilesBtn.Text = GetStorageButtonLabel();
+        RefreshClientToggleButtons();
+        if (newSync.CurrentSkin is { } skin)
+            _audio.RequestActiveSkinReload(skin);
+    }
+
+    private string GetStorageButtonLabel() =>
+        _settings.ClientTarget == AppSettings.ClientStable
+            ? "Set Songs folder..."
+            : "Set osu! files folder...";
+
+    private void RefreshClientToggleButtons()
+    {
+        bool isLazer = _settings.ClientTarget != AppSettings.ClientStable;
+        _lazerToggleBtn.BackColor = isLazer ? AccentColor : ControlBg;
+        _lazerToggleBtn.ForeColor = isLazer ? Color.FromArgb(20, 16, 22) : TextSecondary;
+        _lazerToggleBtn.FlatAppearance.BorderColor = isLazer ? AccentColor : BorderColor;
+
+        _stableToggleBtn.BackColor = !isLazer ? AccentColor : ControlBg;
+        _stableToggleBtn.ForeColor = !isLazer ? Color.FromArgb(20, 16, 22) : TextSecondary;
+        _stableToggleBtn.FlatAppearance.BorderColor = !isLazer ? AccentColor : BorderColor;
+    }
+
     private void LocalTestButton_Click(object? sender, EventArgs e)
     {
-        if (_lazer.IsLocalTestPlaying)
+        var sync = Volatile.Read(ref _sync);
+        if (sync.IsLocalTestPlaying)
         {
-            _lazer.StopLocalTest();
+            sync.StopLocalTest();
             _localTestButton.Text = "Load .osu Test";
             return;
         }
@@ -574,7 +641,7 @@ public sealed class MainForm : Form
         {
             try
             {
-                _lazer.StartLocalTest(dlg.FileName);
+                sync.StartLocalTest(dlg.FileName);
                 _localTestButton.Text = "Stop Test";
             }
             catch (Exception ex)
@@ -628,46 +695,56 @@ public sealed class MainForm : Form
 
     private void SetFilesFolderBtn_Click(object? sender, EventArgs e)
     {
+        var sync = Volatile.Read(ref _sync);
+        bool isStable = _settings.ClientTarget == AppSettings.ClientStable;
         using var dlg = new FolderBrowserDialog
         {
-            Description = "Select your osu!lazer storage folder (or its 'files' subfolder)",
+            Description = isStable
+                ? "Select your osu!stable Songs folder"
+                : "Select your osu!lazer storage folder (or its 'files' subfolder)",
             UseDescriptionForTitle = true
         };
-        string current = _lazer.ResolvedFilesRoot;
+        string current = sync.ResolvedStorageRoot;
         if (Directory.Exists(current))
             dlg.SelectedPath = current;
 
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
-            _settings.OsuFilesFolderOverride = dlg.SelectedPath;
-            _lazer.UpdateFilesRootOverride(dlg.SelectedPath);
+            if (isStable)
+                _settings.OsuStableSongsFolderOverride = dlg.SelectedPath;
+            else
+                _settings.OsuFilesFolderOverride = dlg.SelectedPath;
+            sync.UpdateStorageOverride(dlg.SelectedPath);
             PushSettingsAndSave();
-            _footerHintLabel.Text = $"Files folder set: {Path.GetFileName(dlg.SelectedPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}";
+            _footerHintLabel.Text = $"Folder set: {Path.GetFileName(dlg.SelectedPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}";
             _footerHintLabel.ForeColor = GoodColor;
         }
     }
 
     private void UiTimer_Tick(object? sender, EventArgs e)
     {
+        var sync = Volatile.Read(ref _sync);
+        string clientName = _settings.ClientTarget;
+
         // Connection pill
-        if (_lazer.IsLocalTestPlaying)
+        if (sync.IsLocalTestPlaying)
         {
             _statusPill.Text = "● Local .osu test playing";
             _statusPill.ForeColor = AccentColor;
             _localTestButton.Text = "Stop Test";
         }
-        else if (_lazer.IsConnected)
+        else if (sync.IsConnected)
         {
-            string screen = _lazer.ActiveScreenName;
+            string screen = sync.ActiveScreenName;
             _statusPill.Text = string.IsNullOrEmpty(screen) || screen == "—"
-                ? "● osu!lazer latched (native)"
-                : $"● osu!lazer latched · {screen}";
+                ? $"● {clientName} latched (native)"
+                : $"● {clientName} latched · {screen}";
             _statusPill.ForeColor = GoodColor;
             _localTestButton.Text = "Load .osu Test";
         }
         else
         {
-            _statusPill.Text = $"● {_lazer.StatusNote}";
+            _statusPill.Text = $"● {sync.StatusNote}";
             _statusPill.ForeColor = WarnColor;
             _localTestButton.Text = "Load .osu Test";
         }
@@ -685,12 +762,12 @@ public sealed class MainForm : Form
         }
 
         // Beatmap info
-        var map = _lazer.CurrentMap;
-        var snap = _lazer.CurrentSnapshot;
+        var map = sync.CurrentMap;
+        var snap = sync.CurrentSnapshot;
 
-        _mapTitleLabel.Text = _lazer.RemoteMapSummary;
+        _mapTitleLabel.Text = sync.RemoteMapSummary;
         _modeBadge.Text = map is not null ? map.ModeName : "mode: —";
-        _rateBadge.Text = $"{_lazer.CurrentRate:0.00}×";
+        _rateBadge.Text = $"{sync.CurrentRate:0.00}×";
         _eventsLabel.Text = map is not null ? $"{map.Events.Length:N0} events" : "0 events";
 
         double songMs = snap.IsPlaying ? snap.PredictSongMs(BeatAudioEngine.HostNowMs()) : snap.AnchorSongMs;
