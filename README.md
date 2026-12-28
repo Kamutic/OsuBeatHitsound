@@ -1,5 +1,10 @@
 # OsuBeatHitsound
 
+The app that makes osu! feel like a rhythm game again! Tap on beat (and learn foreign BPM streams!) easily with this app. 
+Say goodbye to randomly burst tapping to get a feel for the BPM. The BPM is handed to you!
+Enjoy. 
+(Note: App built with Antigravity, so bugs may be present. Tried to keep it as lightweight as possible though.)
+
 Lightweight standalone native Windows app (`.NET 11` x64, WinForms, direct WASAPI, **zero `tosu`**, **zero web server**) that plays **sample-accurate, read-ahead, beat-synced hitsounds** for both **osu!lazer** and **osu!stable** — supporting **osu!mania** and **osu!standard**.
 
 Use the **`lazer` | `stable`** toggle in the top bar to pick which client to latch onto (only one detector runs at a time, so there is zero overhead or conflict):
